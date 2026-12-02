@@ -32,6 +32,55 @@ class PaymentSettingsUiTest {
         } finally { app.channels.setAutomaticEnabled(enabled);app.changed() }
     }
 
+    @Test fun paymentDefaultCategoriesCanBeSetAndClearedIndependently() {
+        val beforeWechat=app.channels.defaultCategory(PaymentApps.WECHAT)
+        val beforeAlipay=app.channels.defaultCategory(PaymentApps.ALIPAY)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
+                web.await("document.querySelectorAll('[data-payment-default-category]').length===2 && [...document.querySelectorAll('[data-payment-default-category]')].every(s=>s.options.length>1)")
+                web.run("""
+                    document.querySelectorAll('[data-payment-default-category]').forEach((select,i)=>{
+                        select.value=['居住','日用'][i];select.dispatchEvent(new Event('change'));
+                    })
+                """.trimIndent())
+                assertEquals("居住",app.channels.defaultCategory(PaymentApps.WECHAT))
+                assertEquals("日用",app.channels.defaultCategory(PaymentApps.ALIPAY))
+                web.run("const select=document.querySelector('[data-payment-default-category]');select.value='';select.dispatchEvent(new Event('change'))")
+                assertNull(app.channels.defaultCategory(PaymentApps.WECHAT))
+                assertEquals("日用",app.channels.defaultCategory(PaymentApps.ALIPAY))
+            }
+        } finally {
+            app.channels.setDefaultCategory(PaymentApps.WECHAT,beforeWechat)
+            app.channels.setDefaultCategory(PaymentApps.ALIPAY,beforeAlipay);app.changed()
+        }
+    }
+
+    @Test fun cancelingSetupDiscardsDefaultCategoryDraft() {
+        val before=app.channels.defaultCategory(PaymentApps.WECHAT)
+        try {
+            app.channels.setDefaultCategory(PaymentApps.WECHAT,"居住")
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    // 直接测试向导草稿，无需安装支付应用或操作系统授权。
+                    val setup=activity.permissionSetup
+                    val wasEnabled=app.channels.automaticEnabled()
+                    val selected=app.channels.selectedAutoPackages()
+                    setup.startAutomatic(PaymentApps.WECHAT)
+                    setup.selectCategory("日用")
+                    assertEquals("日用",setup.saveState()?.optString("pendingCategory"))
+                    setup.action("close")
+                    assertFalse(setup.active)
+                    assertEquals("居住",app.channels.defaultCategory(PaymentApps.WECHAT))
+                    assertEquals(wasEnabled,app.channels.automaticEnabled())
+                    assertEquals(selected,app.channels.selectedAutoPackages())
+                }
+            }
+        } finally {
+            app.channels.setDefaultCategory(PaymentApps.WECHAT,before);app.changed()
+        }
+    }
+
     @Test fun cancelingIndividualAppSetupDoesNotSelectOrEnableApplications() {
         val target=PaymentApps.entries.firstOrNull { it.packageName in setOf(PaymentApps.WECHAT,PaymentApps.ALIPAY) && runCatching { app.packageManager.getApplicationInfo(it.packageName,0) }.isSuccess }
         org.junit.Assume.assumeNotNull(target)
