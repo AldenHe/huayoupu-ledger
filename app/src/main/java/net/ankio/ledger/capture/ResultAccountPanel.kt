@@ -103,15 +103,19 @@ internal class ResultCategoryPanel(private val context:Context) {
         var checked:TextView?=null
         fun mark(row:TextView,chosen:Boolean) {
             row.isSelected=chosen
+            val size=colors.dp(18)
+            val icon=colors.categoryPictogram(context,row.text.toString()).apply {setBounds(0,0,size,size)}
             val check=if(chosen)colors.symbol("check").apply {setBounds(0,0,colors.dp(16),colors.dp(16))} else null
-            row.setCompoundDrawablesRelative(null,null,check,null)
+            row.setCompoundDrawablesRelative(icon,null,check,null)
+            row.compoundDrawablePadding=colors.dp(8)
         }
         for(category in choices) {
             val row=colors.action(category).apply {
                 tag="category-option:$category";gravity=Gravity.START or Gravity.CENTER_VERTICAL
                 setTextColor(colors.ink);setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END
             }
-            if(category==selected) {mark(row,true);checked=row}
+            mark(row,category==selected)
+            if(category==selected)checked=row
             row.setOnClickListener {
                 // 同一张卡重开后，旧面板的点击不能修改新一轮草稿。
                 if(menu!==panel)return@setOnClickListener

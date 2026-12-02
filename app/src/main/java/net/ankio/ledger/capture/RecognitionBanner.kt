@@ -257,6 +257,10 @@ class RecognitionBanner(private val service:Context) {
     }
     private fun TextView.setCategoryLabel(category:String) {
         text=category;contentDescription="当前类别，$category，点击更换"
+        val colors = ResultColors(context)
+        val size = colors.dp(16)
+        val icon = colors.categoryPictogram(context, category).apply { setBounds(0, 0, size, size) }
+        setCompoundDrawablesRelative(icon, null, compoundDrawablesRelative[2], null)
     }
     private fun showCategoryPanel(record:LedgerRecord,token:Int,card:LinearLayout,anchor:TextView) {
         val latest=currentResult(record.id,record.uid)?:return

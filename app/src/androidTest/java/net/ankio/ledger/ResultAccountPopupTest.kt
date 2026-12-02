@@ -366,6 +366,8 @@ class ResultAccountPopupTest {
                 lateinit var staleConfirm:View
                 instrumentation.runOnMainSync {
                     click("result-category")
+                    val option=resultRoot(active).findViewWithTag<android.widget.TextView>("category-option:交通")
+                    assertNotNull(option.compoundDrawablesRelative[0])
                     click("category-option:交通")
                     staleConfirm=resultRoot(active).findViewWithTag("category-confirm")
                 }
