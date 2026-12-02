@@ -16,13 +16,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+        <!-- 分享面板单独命名，主图标和启动栈仍沿用原入口。 -->
+        <activity-alias android:name=".ShareRecognition" android:targetActivity=".ui.MainActivity"
+            android:exported="true" android:label="花有谱识别">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <service android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService" android:exported="true"
             android:label="花有谱 · 页面识别" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

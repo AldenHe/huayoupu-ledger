@@ -21,8 +21,18 @@ class CaptureProcessor(private val app: LedgerApp, private val client: OcrClient
         processRecognition(source,origin,taskId,false,{},allowed) { guard -> recognize(image, taskId, origin, guard) }
 
     /** 分享属于主动导入，可靠结果也必须先由用户确认，沿用账本已有的去重和账户分配。 */
-    suspend fun processShared(image:ByteArray,taskId:Long,allowed:()->Boolean):IngestResult =
-        processRecognition(Source.IMAGE,"share",taskId,true,{},allowed) { guard -> recognize(image,taskId,"share",guard) }
+    suspend fun processShared(image:ByteArray,taskId:Long,allowed:()->Boolean):IngestResult {
+        if(!allowed())throw CancellationException("识别已停止")
+        // 同一份图片在缺少交易号时也能确定是重复分享，直接打开原账单。
+        val previous=app.store.recordForSharedImage(image)
+        if(previous!=null) {
+            if(!allowed())throw CancellationException("识别已停止")
+            app.tasks.update(taskId,"DUPLICATE","这张图片已识别",previous.id)
+            app.changed()
+            return IngestResult.DuplicateSkipped
+        }
+        return processRecognition(Source.IMAGE,"share",taskId,true,{},allowed) { guard -> recognize(image,taskId,"share",guard) }
+    }
 
     private suspend fun recognize(image:ByteArray,taskId:Long?,origin:String,guard:()->Boolean):net.ankio.ledger.ocr.RecognitionResult {
         val prepared:(ByteArray)->Unit={ bytes -> taskId?.let { app.tasks.prepared(it,bytes);app.changed() } }

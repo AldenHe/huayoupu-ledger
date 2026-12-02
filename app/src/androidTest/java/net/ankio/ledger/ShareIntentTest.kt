@@ -36,9 +36,11 @@ class ShareIntentTest {
     @Test fun missingOrMalformedExtrasFailSafely() {
         assertTrue(shareUris(share()).isEmpty())
         assertTrue(shareUris(share().putExtra(Intent.EXTRA_STREAM,"不是图片 URI")).isEmpty())
-        assertTrue(shareUris(share().putExtra(Intent.EXTRA_STREAM,Bundle())).isEmpty())
+        val clip=ClipData.newRawUri("合成图片",image)
+        assertTrue(shareUris(share().putExtra(Intent.EXTRA_STREAM,Bundle()).apply { clipData=clip }).isEmpty())
         val badList=share(Intent.ACTION_SEND_MULTIPLE)
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM,arrayListOf(Bundle()))
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM,arrayListOf<android.os.Parcelable>(image,Bundle()))
+            .apply { clipData=clip }
         assertTrue(shareUris(badList).isEmpty())
     }
 }

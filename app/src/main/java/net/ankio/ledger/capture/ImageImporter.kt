@@ -14,7 +14,7 @@ import net.ankio.ledger.ocr.RecognitionException
 sealed class ImageImportState {
     data object Idle : ImageImportState()
     data object Working : ImageImportState()
-    data class Finished(val result: IngestResult) : ImageImportState()
+    data class Finished(val result: IngestResult, val sharedTaskId: Long? = null) : ImageImportState()
     data class Failed(val message: String) : ImageImportState()
 }
 
@@ -56,13 +56,21 @@ class ImageImporter(private val app: LedgerApp, private val client: net.ankio.le
                 previewBytes = image
                 app.changed()
                 val processor = CaptureProcessor(app, client)
-                val allowed = { generation == token && app.recognitionSession.generation == recognitionGeneration && app.tasks.active(taskId) }
+                val allowed = {
+                    generation == token && app.recognitionSession.generation == recognitionGeneration &&
+                        (!requireReview || app.tasks.active(taskId))
+                }
                 val result = if (requireReview) processor.processShared(image,taskId,allowed)
                     else processor.processPrepared(image, Source.IMAGE, origin,taskId,allowed)
-                if (generation == token) state.value = ImageImportState.Finished(result)
+                if (generation == token) state.value = ImageImportState.Finished(result,taskId.takeIf { requireReview })
             } catch (cancelled: CancellationException) {
-                app.tasks.update(taskId,"CANCELLED","识别已停止，可以重新导入截图");app.changed()
-                if(generation==token)state.value=ImageImportState.Idle
+                val message="识别已停止，可以重新导入截图"
+                app.tasks.update(taskId,"CANCELLED",message);app.changed()
+                // 外部取消也要结束页面上的识别中状态；显式 cancel 已通过代次清空界面。
+                if(generation==token) {
+                    previewBytes=null
+                    state.value=ImageImportState.Failed(message)
+                }
                 throw cancelled
             }
             catch (error: Exception) {

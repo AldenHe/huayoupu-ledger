@@ -184,7 +184,7 @@ class MainActivity : Activity() {
 
     private fun renderImportState(state: ImageImportState) {
         // 分享可创建第二个页面，只有前台实例能消费结果，后台旧页面不能将状态清空。
-        if (!ready || !captureRestoreResumed) return
+        if (!ready || !captureRestoreResumed || ledger.importer.state.value !== state) return
         when (state) {
             ImageImportState.Working -> {
                 dispatch("importStatus", JSONObject().put("working",true).put("taskId",ledger.importer.activeTask).toString())
@@ -209,9 +209,16 @@ class MainActivity : Activity() {
                         if(persisted.state==RecordState.POSTED && amount!=null) {
                             ledger.captureHealth.successful(persisted.id,"image")
                             message("已记账 ¥${net.ankio.ledger.core.Money.display(amount)}")
-                        } else message("金额待核对")
+                        } else message(if(state.sharedTaskId!=null && persisted.state==RecordState.REVIEW) "识别完成，请核对后确认记账" else "金额待核对")
                     }
-                    IngestResult.DuplicateSkipped -> { dispatch("importStatus", "{\"working\":false}"); message("识别完成，请查看账本") }
+                    IngestResult.DuplicateSkipped -> {
+                        dispatch("importStatus", "{\"working\":false}")
+                        val original=state.sharedTaskId?.let(ledger.tasks::recordId)?.let(ledger.store::get)
+                        if(original!=null) {
+                            dispatch("openRecord",original.id.toString())
+                            message(if(original.state==RecordState.REVIEW) "已识别过这张图片，请核对原记录" else "这笔已经记过")
+                        } else message("识别完成，请查看账本")
+                    }
                     IngestResult.Ignored -> { dispatch("importStatus", "{\"working\":false}"); message("没有识别到账单文字，可换图或手动记账") }
                     is IngestResult.Skipped -> { dispatch("importStatus", "{\"working\":false}");message(result.message) }
                 }
