@@ -303,6 +303,14 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     @Synchronized
+    internal fun recordForSharedImage(image:ByteArray):LedgerRecord? {
+        val prefix="ledger:$name:"
+        // 只按图片指纹找账单的证据引用，识别任务本身的截图不算已导入。
+        return screenshots.ownersForImage(image).asSequence().filter { it.startsWith(prefix) }
+            .mapNotNull { it.removePrefix(prefix).substringBefore(':').toLongOrNull() }.distinct().sorted()
+            .firstNotNullOfOrNull(::get)
+    }
+
     fun ingest(capture: Capture, bill: ParsedBill, eventKey: String? = null, screenshot: ByteArray? = null, merchantIcon: ByteArray? = null, requireReview: Boolean = false): IngestResult {
         require(screenshot == null || screenshot.isNotEmpty() && screenshot.size <= 5 * 1024 * 1024) { "Invalid screenshot size" }
         require(merchantIcon == null || merchantIcon.isNotEmpty() && merchantIcon.size <= 128 * 1024) { "Invalid icon size" }

@@ -25,7 +25,7 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
     /** The file is durable before its reference or the caller's legacy BLOB is changed. */
     @Synchronized fun put(owner: String, image: ByteArray, createdAt: Long, state: String): String {
         require(image.isNotEmpty() && image.size <= 5 * 1024 * 1024)
-        val hash = MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
+        val hash = hash(image)
         val target = file(hash)
         if (!target.exists()) {
             val temporary = File.createTempFile("capture-", ".tmp", directory)
@@ -86,7 +86,14 @@ class ScreenshotStore internal constructor(context: Context, namespace: String =
         if(it.moveToFirst())it.getString(0) else null
     }
 
-    fun matches(owner:String,image:ByteArray):Boolean = fingerprint(owner)==
+    fun matches(owner:String,image:ByteArray):Boolean = fingerprint(owner)==hash(image)
+
+    @Synchronized internal fun ownersForImage(image:ByteArray):List<String> = readableDatabase.rawQuery(
+        "SELECT owner FROM refs WHERE hash=?",arrayOf(hash(image))).use { cursor ->
+        buildList { while(cursor.moveToNext())add(cursor.getString(0)) }
+    }
+
+    private fun hash(image:ByteArray):String =
         MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
 
     @Synchronized fun state(owner: String, state: String) {

@@ -68,6 +68,8 @@ class MainActivity : Activity() {
         pendingCaptureRepair=intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR
         pendingRecordId=savedInstanceState?.getLong("pendingRecordId",0)?.takeIf { it>0 }
             ?:intent.takeIf { it.action==OPEN_RECORD }?.getLongExtra("recordId",0)?.takeIf { it>0 }
+        // 仅首次创建消费分享，重建页面继续观察应用级任务，避免重复识别。
+        if(savedInstanceState==null) consumeSharedImage(intent)
         window.setDecorFitsSystemWindows(false)
         savedPageState = savedInstanceState?.getString("pageState")
         pendingChannel = savedInstanceState?.getString("pendingChannel")?.let { key -> ChannelSettings.Channel.entries.firstOrNull { it.key == key } }
@@ -181,7 +183,8 @@ class MainActivity : Activity() {
     }
 
     private fun renderImportState(state: ImageImportState) {
-        if (!ready) return
+        // 分享可创建第二个页面，只有前台实例能消费结果，后台旧页面不能将状态清空。
+        if (!ready || !captureRestoreResumed || ledger.importer.state.value !== state) return
         when (state) {
             ImageImportState.Working -> {
                 dispatch("importStatus", JSONObject().put("working",true).put("taskId",ledger.importer.activeTask).toString())
@@ -206,9 +209,16 @@ class MainActivity : Activity() {
                         if(persisted.state==RecordState.POSTED && amount!=null) {
                             ledger.captureHealth.successful(persisted.id,"image")
                             message("已记账 ¥${net.ankio.ledger.core.Money.display(amount)}")
-                        } else message("金额待核对")
+                        } else message(if(state.sharedTaskId!=null && persisted.state==RecordState.REVIEW) "识别完成，请核对后确认记账" else "金额待核对")
                     }
-                    IngestResult.DuplicateSkipped -> { dispatch("importStatus", "{\"working\":false}"); message("识别完成，请查看账本") }
+                    IngestResult.DuplicateSkipped -> {
+                        dispatch("importStatus", "{\"working\":false}")
+                        val original=state.sharedTaskId?.let(ledger.tasks::recordId)?.let(ledger.store::get)
+                        if(original!=null) {
+                            dispatch("openRecord",original.id.toString())
+                            message(if(original.state==RecordState.REVIEW) "已识别过这张图片，请核对原记录" else "这笔已经记过")
+                        } else message("识别完成，请查看账本")
+                    }
                     IngestResult.Ignored -> { dispatch("importStatus", "{\"working\":false}"); message("没有识别到账单文字，可换图或手动记账") }
                     is IngestResult.Skipped -> { dispatch("importStatus", "{\"working\":false}");message(result.message) }
                 }
@@ -271,13 +281,31 @@ class MainActivity : Activity() {
             else if (ledger.channels.permitted(channel)) enableChannel(channel)
             else { ledger.channels.set(channel, false); ledger.changed(); message("尚未获得授权，功能未开启") }
         }
-        if (::webView.isInitialized) { webView.onResume(); refresh();permissionSetup.resume();resumeCaptureRepair() }
+        if (::webView.isInitialized) {
+            webView.onResume(); refresh();permissionSetup.resume();resumeCaptureRepair()
+            renderImportState(ledger.importer.state.value)
+        }
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent);setIntent(intent)
         if(intent.action==net.ankio.ledger.capture.CaptureHealth.REPAIR) { pendingCaptureRepair=true;resumeCaptureRepair() }
         if(intent.action==OPEN_RECORD) { pendingRecordId=intent.getLongExtra("recordId",0).takeIf { it>0 };openPendingRecord() }
+        consumeSharedImage(intent)
     }
+
+    private fun consumeSharedImage(shared:Intent) {
+        if(shared.action!=Intent.ACTION_SEND && shared.action!=Intent.ACTION_SEND_MULTIPLE)return
+        val uris=shareUris(shared)
+        // 先清掉动作以免重建重复导入；不解包、不修改分享方可能损坏的 extras。
+        shared.action=null
+        val uri=uris.firstOrNull() ?: run { message("没有收到有效图片，请重新分享");return }
+        if(ledger.importer.start(uri,requireReview=true)==null) {
+            message("正在识别，请稍候")
+            return
+        }
+        if(uris.size>1)message("本次仅识别第一张图片，其余图片请逐张分享")
+    }
+
     private fun openPendingRecord() {
         if(!ready)return
         val id=pendingRecordId?:return

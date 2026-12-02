@@ -14,7 +14,7 @@ import net.ankio.ledger.ocr.RecognitionException
 sealed class ImageImportState {
     data object Idle : ImageImportState()
     data object Working : ImageImportState()
-    data class Finished(val result: IngestResult) : ImageImportState()
+    data class Finished(val result: IngestResult, val sharedTaskId: Long? = null) : ImageImportState()
     data class Failed(val message: String) : ImageImportState()
 }
 
@@ -34,12 +34,14 @@ class ImageImporter(private val app: LedgerApp, private val client: net.ankio.le
         state.value = ImageImportState.Idle
     }
 
-    @Synchronized fun start(uri: Uri) {
-        if (state.value == ImageImportState.Working) return
+    /** 忙时拒绝新分享，避免覆盖当前识别任务；手动导入保持原来的入账策略。 */
+    @Synchronized fun start(uri: Uri, requireReview: Boolean = false): Long? {
+        if (state.value == ImageImportState.Working) return null
         val token = ++generation
         val recognitionGeneration = app.recognitionSession.generation
         previewBytes = null
-        val taskId=app.tasks.create(Source.IMAGE,"image");activeTask=taskId;app.changed()
+        val origin = if (requireReview) "share" else "image"
+        val taskId=app.tasks.create(Source.IMAGE,origin);activeTask=taskId;app.changed()
         state.value = ImageImportState.Working
         job = app.scope.launch {
             try {
@@ -53,14 +55,30 @@ class ImageImporter(private val app: LedgerApp, private val client: net.ankio.le
                 if (generation != token || app.recognitionSession.generation != recognitionGeneration) throw CancellationException("识别已停止")
                 previewBytes = image
                 app.changed()
-                val result = CaptureProcessor(app, client).processPrepared(image, Source.IMAGE, "image",taskId) { generation == token && app.recognitionSession.generation == recognitionGeneration }
-                if (generation == token) state.value = ImageImportState.Finished(result)
-            } catch (cancelled: CancellationException) { app.tasks.update(taskId,"CANCELLED","识别已停止，可以重新导入截图");app.changed();throw cancelled }
+                val processor = CaptureProcessor(app, client)
+                val allowed = {
+                    generation == token && app.recognitionSession.generation == recognitionGeneration &&
+                        (!requireReview || app.tasks.active(taskId))
+                }
+                val result = if (requireReview) processor.processShared(image,taskId,allowed)
+                    else processor.processPrepared(image, Source.IMAGE, origin,taskId,allowed)
+                if (generation == token) state.value = ImageImportState.Finished(result,taskId.takeIf { requireReview })
+            } catch (cancelled: CancellationException) {
+                val message="识别已停止，可以重新导入截图"
+                app.tasks.update(taskId,"CANCELLED",message);app.changed()
+                // 外部取消也要结束页面上的识别中状态；显式 cancel 已通过代次清空界面。
+                if(generation==token) {
+                    previewBytes=null
+                    state.value=ImageImportState.Failed(message)
+                }
+                throw cancelled
+            }
             catch (error: Exception) {
                 val message=(error as? RecognitionException)?.userMessage ?: "识别失败，请换一张清晰截图重试"
                 app.tasks.update(taskId,"FAILED",message);app.changed()
                 if (generation == token) state.value = ImageImportState.Failed(message)
             } finally { if(generation==token)activeTask=null }
         }
+        return taskId
     }
 }

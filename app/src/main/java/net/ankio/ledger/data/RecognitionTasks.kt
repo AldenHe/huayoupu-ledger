@@ -81,6 +81,8 @@ class RecognitionTasks(context:Context,private val name:String="recognition.db",
         buildList { while(c.moveToNext())add(c.getLong(0) to c.getString(1)) }
     }
     fun exists(id:Long):Boolean=readableDatabase.rawQuery("SELECT 1 FROM tasks WHERE id=?",arrayOf(id.toString())).use { it.moveToFirst() }
+    // 已取消、失败或完成的任务不可继续写入分享识别结果。
+    fun active(id:Long):Boolean=readableDatabase.rawQuery("SELECT 1 FROM tasks WHERE id=? AND status IN ('CAPTURING','QUEUED','RECOGNIZING')",arrayOf(id.toString())).use { it.moveToFirst() }
     fun automatic(id:Long):Boolean=readableDatabase.rawQuery("SELECT origin FROM tasks WHERE id=?",arrayOf(id.toString())).use {
         it.moveToFirst() && it.getString(0).startsWith("payment_auto:")
     }
