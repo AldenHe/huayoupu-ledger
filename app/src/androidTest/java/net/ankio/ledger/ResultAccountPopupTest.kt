@@ -2,8 +2,6 @@ package net.ankio.ledger
 
 import android.app.UiAutomation
 import android.app.NotificationManager
-import android.app.Notification
-import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
@@ -30,7 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 
-/** Actual accessibility overlay captures; fixture names and amounts are synthetic. */
+/** 实际无障碍结果卡回归；仅用合成账单，不采集或写入整屏截图。 */
 @RunWith(AndroidJUnit4::class)
 class ResultAccountPopupTest {
     @Test fun touchGesturesResumeExpiryOutsideAndKeepMenuLifetime() {
@@ -192,13 +190,11 @@ class ResultAccountPopupTest {
                 assertTrue(banner!!.diagnostics().getBoolean("attached"))
                 val error=findText(root,"更改失败，请重试")
                 assertEquals(View.VISIBLE,error.visibility)
-                SystemClock.sleep(250);capture(app,automation,"popup-reimbursement-error.png")
                 app.store.writableDatabase.execSQL("DROP TRIGGER $trigger")
                 instrumentation.runOnMainSync {toggle.performClick()}
                 assertTrue("The same switch must persist after the transient failure ends",app.store.get(record.id)!!.requiresReimbursement)
                 assertTrue(toggle.isChecked)
                 assertEquals(View.GONE,error.visibility)
-                SystemClock.sleep(250);capture(app,automation,"popup-reimbursement-retry.png")
                 instrumentation.runOnMainSync {toggle.performClick()}
                 assertFalse(app.store.get(record.id)!!.requiresReimbursement)
                 assertFalse(toggle.isChecked)
@@ -249,7 +245,6 @@ class ResultAccountPopupTest {
                     banner!!.show("已记账 ¥ 22.50",recordId=record.id)
                 }
                 waitFor {banner!!.diagnostics().getBoolean("attached")}
-                SystemClock.sleep(300);capture(app,automation,"popup-long-account-result.png")
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"账户：").performClick()}
                 waitFor {banner!!.diagnostics().getBoolean("accountPanelOpen") && panelRoot(banner!!).isLaidOut}
                 waitFor {visualReady(panelRoot(banner!!).findViewWithTag("account-option:${fixtures.first().name}"))}
@@ -285,13 +280,11 @@ class ResultAccountPopupTest {
                 app.openFileOutput("popup-account-label-evidence.json",0).use {it.write(labelEvidence.toString(2).toByteArray())}
                 instrumentation.runOnMainSync {scroll.scrollTo(0,0)}
                 instrumentation.waitForIdleSync()
-                capture(app,automation,"popup-many-accounts-top.png")
                 assertTrue("Many accounts must scroll at the native window boundary",scroll.canScrollVertically(1))
                 assertTrue(button(panelRoot(banner!!),"账户：").getGlobalVisibleRect(android.graphics.Rect()))
                 instrumentation.runOnMainSync {scroll.fullScroll(View.FOCUS_DOWN)}
-                SystemClock.sleep(300);capture(app,automation,"popup-many-accounts-bottom.png")
                 val none=button(panelRoot(banner!!),"不关联账户")
-                assertTrue(none.getGlobalVisibleRect(android.graphics.Rect()))
+                waitFor {none.getGlobalVisibleRect(android.graphics.Rect())}
                 instrumentation.runOnMainSync {none.performClick()}
                 assertNull(app.store.get(record.id)!!.accountUid)
                 assertEquals(-123_456L,app.store.getAccount(fixtures.first().id)!!.amountCents)
@@ -314,6 +307,131 @@ class ResultAccountPopupTest {
         while(node!=null) {if(!node.isLaidOut || node.alpha<.99f || node.transitionAlpha<.99f)return false;node=node.parent as? View}
         return view.isShown
     }
+    @Test fun automaticResultCategoryRequiresConfirmationAndPreservesAccountChoice() {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val app=ApplicationProvider.getApplicationContext<LedgerApp>()
+        assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
+        val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val resolver=app.contentResolver
+        val previousServices=Settings.Secure.getString(resolver,"enabled_accessibility_services")
+        val previousEnabled=Settings.Secure.getInt(resolver,"accessibility_enabled",0)
+        val store=app.store
+        val suffix=UUID.randomUUID().toString().take(8)
+        val account=store.saveAccount(LedgerAccount(name="合成类别账户$suffix",amountCents=10_000))
+        val now=System.currentTimeMillis()
+        val fixtureIds=mutableListOf<Long>()
+        fun bill(amount:Long,merchant:String):Long {
+            val record=(store.ingest(Capture(Source.OCR,"com.tencent.mm","合成交易 $merchant",now),
+                ParsedBill(amount,Direction.EXPENSE,merchant,"其他",now,"SYNTHETIC-${UUID.randomUUID()}",true,"",timeExplicit=true)) as IngestResult.Saved).record
+            fixtureIds+=record.id
+            store.setRecordAccount(record.id,record.uid,account.uid)
+            return record.id
+        }
+        var banner:RecognitionBanner?=null
+        automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
+        try {
+            val id=bill(2250,"合成商户甲$suffix")
+            val otherId=bill(1300,"合成商户乙$suffix")
+            val original=requireNotNull(store.get(id))
+            val other=requireNotNull(store.get(otherId))
+            val balance=store.getAccount(account.id)!!.amountCents
+            assertEquals(6_450L,balance)
+            Settings.Secure.putString(resolver,"enabled_accessibility_services",captureServiceComponent(app).flattenToString())
+            Settings.Secure.putInt(resolver,"accessibility_enabled",1)
+            waitFor {ScreenCaptureService.current!=null}
+            ActivityScenario.launch(MainActivity::class.java).use {scenario ->
+                val web=WebUiProbe(scenario);web.ready();web.run("openRecord($id)")
+                web.await("draft?.id===$id && document.getElementById('category').textContent==='其他'")
+                web.run("document.getElementById('note').value='合成未保存备注'")
+                val service=ScreenCaptureService.current!!
+                lateinit var active:RecognitionBanner
+                instrumentation.runOnMainSync {
+                    active=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(service) as RecognitionBanner
+                    banner=active
+                }
+                fun show(automatic:Boolean) {
+                    instrumentation.runOnMainSync {service.showQueuedFeedback("已记账 ¥22.50",false,id,automatic)}
+                    waitFor {active.attached && resultRoot(active).isLaidOut}
+                }
+                fun click(tag:String) {
+                    val control=requireNotNull(resultRoot(active).findViewWithTag<View>(tag)) {"Missing control: $tag"}
+                    assertTrue(control.isEnabled && control.performClick())
+                }
+                show(false)
+                instrumentation.runOnMainSync {
+                    assertNull(resultRoot(active).findViewWithTag<View>("result-category"))
+                    active.removeNow()
+                }
+                show(true)
+                lateinit var staleConfirm:View
+                instrumentation.runOnMainSync {
+                    click("result-category")
+                    click("category-option:交通")
+                    staleConfirm=resultRoot(active).findViewWithTag("category-confirm")
+                }
+                SystemClock.sleep(5_200)
+                instrumentation.runOnMainSync {
+                    assertTrue(active.attached && active.diagnostics().getBoolean("categoryPanelOpen"))
+                    click("category-cancel")
+                    assertEquals(original,store.get(id))
+                    val root=panelRoot(active)
+                    val dismissals=listOf<()->Unit>(
+                        {click("category-cancel")},
+                        {root.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK));root.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK))},
+                        {
+                            val event=MotionEvent.obtain(0,0,MotionEvent.ACTION_OUTSIDE,0f,0f,0)
+                            try {root.dispatchTouchEvent(event)} finally {event.recycle()}
+                        }
+                    )
+                    for(dismiss in dismissals) {
+                        click("result-category")
+                        assertTrue(active.diagnostics().getBoolean("categoryPanelOpen"))
+                        assertFalse(resultRoot(active).findViewWithTag<View>("category-confirm").isEnabled)
+                        click("category-option:交通")
+                        assertEquals(original,store.get(id))
+                        dismiss()
+                        assertTrue(active.attached)
+                        assertFalse(active.diagnostics().getBoolean("categoryPanelOpen"))
+                        assertEquals(original,store.get(id))
+                    }
+                    click("result-category")
+                    staleConfirm.performClick()
+                    assertEquals(original,store.get(id))
+                    assertTrue(active.diagnostics().getBoolean("categoryPanelOpen"))
+                    click("category-option:交通")
+                    click("category-confirm")
+                    assertFalse(active.diagnostics().getBoolean("categoryPanelOpen"))
+                    assertEquals("交通",resultRoot(active).findViewWithTag<android.widget.TextView>("result-category").text.toString())
+                }
+                assertEquals(original.copy(bill=original.bill.copy(category="交通")),store.get(id))
+                assertEquals(other,store.get(otherId))
+                assertEquals(balance,store.getAccount(account.id)!!.amountCents)
+                web.await("document.getElementById('category').textContent==='交通' && document.getElementById('note').value==='合成未保存备注'")
+                instrumentation.runOnMainSync {
+                    click("result-category")
+                    click("category-option:餐饮")
+                    click("result-account")
+                    assertFalse(active.diagnostics().getBoolean("categoryPanelOpen"))
+                    assertTrue(active.diagnostics().getBoolean("accountPanelOpen"))
+                    click("account-option:不关联账户")
+                    assertFalse(active.diagnostics().getBoolean("accountPanelOpen"))
+                }
+                assertEquals("交通",store.get(id)!!.bill.category)
+                assertNull(store.get(id)!!.accountUid)
+                assertEquals(other,store.get(otherId))
+                assertEquals(balance+2250L,store.getAccount(account.id)!!.amountCents)
+            }
+        } finally {
+            instrumentation.runOnMainSync {banner?.removeNow()}
+            fixtureIds.forEach(store::delete)
+            store.deleteAccount(account.id)
+            Settings.Secure.putString(resolver,"enabled_accessibility_services",previousServices)
+            Settings.Secure.putInt(resolver,"accessibility_enabled",previousEnabled)
+            automation.dropShellPermissionIdentity()
+            app.changed()
+        }
+    }
+
     @Test fun accountChoicePausesExpiryAndClosedOrReplacedActionsStayClosed() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
@@ -347,11 +465,9 @@ class ResultAccountPopupTest {
                 instrumentation.runOnMainSync {assertFalse(banner!!.showAccountPanel(record.id,"stale-uid"))}
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"账户：").performClick()}
                 waitFor {banner!!.diagnostics().getBoolean("accountPanelOpen")}
-                SystemClock.sleep(350);capture(app,automation,"popup-account-panel.png")
                 instrumentation.runOnMainSync {button(panelRoot(banner!!),"标记报销").performClick()}
                 assertTrue(app.store.get(record.id)!!.requiresReimbursement)
                 assertTrue(banner!!.diagnostics().getBoolean("accountPanelOpen"))
-                SystemClock.sleep(250);capture(app,automation,"popup-menu-reimbursement-on.png")
                 instrumentation.runOnMainSync {button(panelRoot(banner!!),"标记报销").performClick()}
                 assertFalse(app.store.get(record.id)!!.requiresReimbursement)
                 // A choice can take longer than the original five-second result lifetime.
@@ -363,7 +479,6 @@ class ResultAccountPopupTest {
                 automation.injectInputEvent(KeyEvent(keyAt,keyAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
                 automation.injectInputEvent(KeyEvent(keyAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
                 waitFor({"Back did not close account selector and resume result: $focus ${banner!!.diagnostics()}"}) {!banner!!.diagnostics().getBoolean("accountPanelOpen") && banner!!.diagnostics().getBoolean("attached")}
-                SystemClock.sleep(300);capture(app,automation,"popup-after-back.png")
                 val dismissAt=SystemClock.uptimeMillis()
                 automation.injectInputEvent(KeyEvent(dismissAt,dismissAt,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0),true)
                 automation.injectInputEvent(KeyEvent(dismissAt,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0),true)
@@ -394,14 +509,11 @@ class ResultAccountPopupTest {
                 waitFor {app.store.get(record.id)!!.accountUid==second.uid && !banner!!.diagnostics().getBoolean("accountPanelOpen")}
                 assertEquals(10_000L,app.store.getAccount(first.id)!!.amountCents)
                 assertEquals(2_750L,app.store.getAccount(second.id)!!.amountCents)
-                SystemClock.sleep(350);capture(app,automation,"popup-account-selected.png")
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"标记报销").performClick()}
                 assertTrue(app.store.get(record.id)!!.requiresReimbursement)
                 assertTrue(banner!!.diagnostics().getBoolean("attached"))
-                SystemClock.sleep(300);capture(app,automation,"popup-reimbursement-on.png")
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"标记报销").performClick()}
                 assertFalse(app.store.get(record.id)!!.requiresReimbursement)
-                SystemClock.sleep(300);capture(app,automation,"popup-reimbursement-off.png")
                 val oldSwitch=button(resultRoot(banner!!),"标记报销")
                 instrumentation.runOnMainSync {oldChoice.performClick()}
                 assertFalse(banner!!.diagnostics().getBoolean("accountPanelOpen"))
@@ -485,7 +597,7 @@ class ResultAccountPopupTest {
         if(root is ViewGroup)for(index in 0 until root.childCount)runCatching {button(root.getChildAt(index),label)}.getOrNull()?.let {return it}
         error("Button missing: $label")
     }
-    @Test fun captureResultPopup() {
+    @Test fun compactResultPopupKeepsAccountAndReimbursementControls() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val app=ApplicationProvider.getApplicationContext<LedgerApp>()
         assumeTrue("Requires disposable QA application",app.packageName=="net.ankio.ledger.qa")
@@ -501,8 +613,7 @@ class ResultAccountPopupTest {
         app.store.setDefaultAccount(account.uid)
         val now=System.currentTimeMillis()
         val record=(app.store.ingest(Capture(Source.OCR,"com.tencent.mm","合成弹窗截图 ${UUID.randomUUID()}",now),
-            ParsedBill(if(matched)2250 else 12800,Direction.EXPENSE,if(matched)"合成测试商户" else "星巴克臻选",if(matched)"餐饮" else "餐饮美食",now,"SYNTHETIC-${UUID.randomUUID()}",true,"",timeExplicit=true),
-            merchantIcon=if(matched)null else java.io.File(app.filesDir,"reference-merchant-icon-qa.png").takeIf {it.isFile}?.readBytes()) as IngestResult.Saved).record
+            ParsedBill(if(matched)2250 else 12800,Direction.EXPENSE,if(matched)"合成测试商户" else "合成咖啡商户",if(matched)"餐饮" else "餐饮美食",now,"SYNTHETIC-${UUID.randomUUID()}",true,"",timeExplicit=true)) as IngestResult.Saved).record
         var banner:RecognitionBanner?=null
         automation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
         try {
@@ -510,38 +621,14 @@ class ResultAccountPopupTest {
             Settings.Secure.putInt(resolver,"accessibility_enabled",1)
             waitFor { ScreenCaptureService.current!=null }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                val web=WebUiProbe(scenario);web.ready()
-                web.run("go('assets')")
-                web.await("document.querySelector('#assets')?.classList.contains('active') || getComputedStyle(document.querySelector('#assets')).display!=='none'")
-                web.run("window.__popupPaintReady=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.__popupPaintReady=true))")
-                web.await("window.__popupPaintReady===true")
-                automation.waitForIdle(250,2_000)
-                SystemClock.sleep(400)
-                capture(app,automation,"assets-$tag.png")
-                web.run("go('settings')")
-                web.await("document.querySelector('#settings').classList.contains('mobile-active') && getComputedStyle(document.querySelector('#settings')).display!=='none' && document.querySelector('#settings').getBoundingClientRect().height>0")
-                web.run("window.__popupPaintReady=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.__popupPaintReady=true))")
-                web.await("window.__popupPaintReady===true && getComputedStyle(document.querySelector('#settings')).opacity==='1' && !manualClosing && !recordPanelClosing && !sheetClosing")
-                val webReadiness=web.text("JSON.stringify({page,active:document.querySelector('#settings').classList.contains('mobile-active'),opacity:getComputedStyle(document.querySelector('#settings')).opacity,getAnimations:typeof document.getAnimations,manualClosing,recordPanelClosing,sheetClosing})")
-                app.openFileOutput("popup-$tag-web-readiness.json",0).use {it.write(webReadiness.toByteArray())}
-                automation.waitForIdle(250,2_000);SystemClock.sleep(400)
-                val webPainted=java.util.concurrent.CountDownLatch(1)
-                scenario.onActivity {activity ->
-                    activity.webView.postVisualStateCallback(System.nanoTime(),object:android.webkit.WebView.VisualStateCallback() {
-                        override fun onComplete(requestId:Long) {activity.webView.postInvalidateOnAnimation();webPainted.countDown()}
-                    })
-                }
-                assertTrue("Background WebView must finish painting before overlay capture",webPainted.await(10,java.util.concurrent.TimeUnit.SECONDS))
-                instrumentation.waitForIdleSync();SystemClock.sleep(100)
-                automation.takeScreenshot()?.let {shot -> val bytes=java.io.ByteArrayOutputStream();shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);shot.recycle();app.store.attachScreenshot(record.id,bytes.toByteArray())}
+                val web=WebUiProbe(scenario);web.ready();web.run("go('settings')")
                 instrumentation.runOnMainSync {
                     val service=ScreenCaptureService.current!!
                     val getter=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply { isAccessible=true }
                     banner=getter.invoke(service) as RecognitionBanner
                     banner!!.show("已记账 ¥ 22.50",recordId=record.id)
                 }
-                SystemClock.sleep(700)
-                capture(app,automation,"popup-$tag.png")
+                waitFor {banner!!.attached && resultRoot(banner!!).isLaidOut}
                 val card=resultRoot(banner!!);val density=app.resources.displayMetrics.density
                 val closedHeight=card.height
                 val dimensions=org.json.JSONObject().put("widthDp",card.width/density).put("heightDp",card.height/density).put("fontScale",app.resources.configuration.fontScale)
@@ -573,7 +660,7 @@ class ResultAccountPopupTest {
                 assertTrue("Closed card exceeds bounded viewport",card.height<app.resources.displayMetrics.heightPixels-100)
                 if(app.resources.configuration.fontScale<=1f)assertTrue("Closed result exceeds compact height budget: $dimensions",card.height/density<=180f)
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"账户：").performClick()}
-                SystemClock.sleep(400);capture(app,automation,"popup-$tag-expanded.png")
+                waitFor {banner!!.diagnostics().getBoolean("accountPanelOpen") && card.height>closedHeight}
                 dimensions.put("expandedHeightDp",card.height/density)
                 val expandedPosition=IntArray(2);card.getLocationOnScreen(expandedPosition)
                 assertEquals("Opening accounts must grow downward from the same top",closedPosition[1],expandedPosition[1])
@@ -581,7 +668,6 @@ class ResultAccountPopupTest {
                 assertTrue("Expanded result must fit the phone viewport",card.height/density<=500f)
                 app.openFileOutput("popup-$tag-geometry.json",0).use {it.write(dimensions.toString().toByteArray())}
                 instrumentation.runOnMainSync {button(resultRoot(banner!!),"标记报销").performClick()}
-                SystemClock.sleep(300);capture(app,automation,"popup-$tag-expanded-on.png")
                 assertTrue(app.store.get(record.id)!!.requiresReimbursement)
                 if(!matched) {
                     for((index,chosen) in extras.withIndex()) {
@@ -595,7 +681,6 @@ class ResultAccountPopupTest {
                         val header=button(resultRoot(banner!!),"账户：") as android.widget.TextView
                         assertNotNull("Selected account must keep its icon",header.compoundDrawables[0])
                         assertTrue("Selected account label must retain full accessible name",header.contentDescription.toString().contains(chosen.name))
-                        capture(app,automation,"popup-$tag-selected-${chosen.kind}.png")
                     }
                 }
                 assertEquals("capsule",banner!!.diagnostics().getString("delivery"))
@@ -614,32 +699,6 @@ class ResultAccountPopupTest {
             Settings.Secure.putInt(resolver,"accessibility_enabled",previousEnabled)
             automation.dropShellPermissionIdentity()
         }
-    }
-    private fun capture(app:LedgerApp,automation:UiAutomation,name:String) {
-        // Capture the final rendered state, including native transitionAlpha on ancestors.
-        // A laid-out child can still be hidden by AutoTransition's entering ScrollView.
-        val instrumentation=InstrumentationRegistry.getInstrumentation()
-        var signature="";var stableSince=0L
-        waitFor {
-            var ready=true
-            var currentSignature="none"
-            instrumentation.runOnMainSync {
-                val service=ScreenCaptureService.current
-                if(service!=null) {
-                    val banner=ScreenCaptureService::class.java.getDeclaredMethod("getBanner").apply {isAccessible=true}.invoke(service) as RecognitionBanner
-                    val root=RecognitionBanner::class.java.getDeclaredField("view").apply {isAccessible=true}.get(banner) as? View
-                    fun settled(view:View):Boolean = view.visibility!=View.VISIBLE || (view.alpha>=.99f && view.transitionAlpha>=.99f && (view !is ViewGroup || (0 until view.childCount).all {settled(view.getChildAt(it))}))
-                    ready=root==null || settled(root)
-                    fun layoutSignature(view:View):String = "${view.left},${view.top},${view.width},${view.height},${view.alpha},${view.transitionAlpha},${view.translationX},${view.translationY}"+(if(view is ViewGroup)(0 until view.childCount).joinToString {layoutSignature(view.getChildAt(it))} else "")
-                    currentSignature=root?.let {layoutSignature(it)}?:"none"
-                }
-            }
-            if(currentSignature!=signature || !ready) {signature=currentSignature;stableSince=SystemClock.elapsedRealtime()}
-            ready && SystemClock.elapsedRealtime()-stableSince>=220
-        }
-        val screenshot=automation.takeScreenshot()!!
-        try { app.openFileOutput(name,0).use { screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) } }
-        finally { screenshot.recycle() }
     }
     private fun waitFor(message:()->String={"Timed out waiting for popup state"},condition:()->Boolean) {
         val until=SystemClock.elapsedRealtime()+8_000

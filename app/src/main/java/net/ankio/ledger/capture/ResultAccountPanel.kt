@@ -86,6 +86,72 @@ internal class ResultAccountPanel(private val context:Context) {
     }
 }
 
+/** 类别面板与账户面板使用同一个卡内位置，类别草稿只在当前面板有效。 */
+internal class ResultCategoryPanel(private val context:Context) {
+    private var menu:LinearLayout?=null
+    private var onClose:(()->Unit)?=null
+    val showing get()=menu!=null
+
+    fun show(choices:List<String>,selected:String,host:LinearLayout,
+             choose:(String)->String?,closed:()->Unit):Boolean {
+        if(showing || choices.isEmpty())return false
+        val colors=ResultColors(context)
+        val panel=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL}
+        val options=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL}
+        val confirm=colors.action("确认").apply {tag="category-confirm";isEnabled=false}
+        var pending=selected
+        var checked:TextView?=null
+        fun mark(row:TextView,chosen:Boolean) {
+            row.isSelected=chosen
+            val check=if(chosen)colors.symbol("check").apply {setBounds(0,0,colors.dp(16),colors.dp(16))} else null
+            row.setCompoundDrawablesRelative(null,null,check,null)
+        }
+        for(category in choices) {
+            val row=colors.action(category).apply {
+                tag="category-option:$category";gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(colors.ink);setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END
+            }
+            if(category==selected) {mark(row,true);checked=row}
+            row.setOnClickListener {
+                // 同一张卡重开后，旧面板的点击不能修改新一轮草稿。
+                if(menu!==panel)return@setOnClickListener
+                checked?.let {mark(it,false)}
+                mark(row,true);checked=row;pending=category
+                confirm.isEnabled=pending!=selected
+            }
+            options.addView(row,LinearLayout.LayoutParams(-1,-2))
+        }
+        val list=MintScrollFrame(context).apply {viewport.addView(options)}
+        val maxHeight=(context.resources.displayMetrics.heightPixels-colors.dp(360)).coerceIn(colors.dp(48),colors.dp(124))
+        panel.addView(list,LinearLayout.LayoutParams(-1,minOf(choices.size*colors.dp(48),maxHeight)))
+        val actions=LinearLayout(context)
+        actions.addView(colors.action("取消").apply {
+            tag="category-cancel";setTextColor(colors.secondary)
+            setOnClickListener {if(menu===panel)close()}
+        },LinearLayout.LayoutParams(0,colors.dp(48),1f))
+        confirm.setOnClickListener {
+            if(menu!==panel || pending==selected)return@setOnClickListener
+            val problem=choose(pending)
+            if(menu===panel) {
+                if(problem==null)close() else confirm.announceForAccessibility(problem)
+            }
+        }
+        actions.addView(confirm,LinearLayout.LayoutParams(0,colors.dp(48),1f))
+        panel.addView(actions,LinearLayout.LayoutParams(-1,-2))
+        host.addView(panel,LinearLayout.LayoutParams(-1,-2))
+        menu=panel;onClose=closed
+        return true
+    }
+
+    fun close(notify:Boolean=true) {
+        val panel=menu ?: return
+        val callback=onClose
+        menu=null;onClose=null
+        (panel.parent as? LinearLayout)?.removeView(panel)
+        if(notify)callback?.invoke()
+    }
+}
+
 /** Mint result palette, with a quiet dark scheme for night use. */
 internal class ResultColors(private val context:Context) {
     val dark=context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES
