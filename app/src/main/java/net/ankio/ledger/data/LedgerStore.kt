@@ -1217,6 +1217,24 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         } finally { db.endTransaction() }
     }
 
+    fun categoryNames(direction: Direction): List<String> {
+        val builtIn = if (direction == Direction.EXPENSE)
+            listOf("餐饮", "交通", "购物", "娱乐", "居住", "医疗", "教育", "服饰", "日用", "通讯", "人情", "其他")
+        else listOf("工资", "奖金", "礼物", "退款", "理财收益", "报销入账", "兼职外快", "其他收入")
+        return (builtIn + customCategories().filter { it.direction == direction }.map { it.name }).distinct()
+    }
+
+    @Synchronized fun updateBillCategory(id: Long, uid: String, category: String): Boolean {
+        val record = get(id) ?: return false
+        val direction = record.bill.direction ?: return false
+        if (record.uid != uid || record.state != RecordState.POSTED) return false
+        if (category == record.bill.category) return true
+        if (category !in categoryNames(direction)) return false
+        // 仅修改分类列，避免重算余额或覆盖同一笔账单的其他字段。
+        return writableDatabase.update("records", ContentValues().apply { put("category", category) },
+            "id=? AND uid=?", arrayOf(id.toString(), uid)) == 1
+    }
+
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
         null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),

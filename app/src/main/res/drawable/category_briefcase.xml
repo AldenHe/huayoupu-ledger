@@ -1,0 +1,10 @@
+<!-- Font Awesome Free 6.5.2 / briefcase.svg © 2024 Fonticons, Inc. | CC BY 4.0.
+     Source: https://github.com/FortAwesome/Font-Awesome/blob/c0f460dca7f7688761120415ff3c9cf7f73119be/svgs/solid/briefcase.svg
+     Adapted as an Android vector with a centered viewport and runtime tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:translateX="0" android:translateY="0">
+        <path android:fillColor="#FF000000" android:pathData="M184 48H328c4.4 0 8 3.6 8 8V96H176V56c0-4.4 3.6-8 8-8zm-56 8V96H64C28.7 96 0 124.7 0 160v96H192 320 512V160c0-35.3-28.7-64-64-64H384V56c0-30.9-25.1-56-56-56H184c-30.9 0-56 25.1-56 56zM512 288H320v32c0 17.7-14.3 32-32 32H224c-17.7 0-32-14.3-32-32V288H0V416c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V288z" />
+    </group>
+</vector>

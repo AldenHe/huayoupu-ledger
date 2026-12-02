@@ -1,0 +1,10 @@
+<!-- Font Awesome Free 6.5.2 / tag.svg © 2024 Fonticons, Inc. | CC BY 4.0.
+     Source: https://github.com/FortAwesome/Font-Awesome/blob/c0f460dca7f7688761120415ff3c9cf7f73119be/svgs/solid/tag.svg
+     Adapted as an Android vector with a centered viewport and runtime tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:translateX="32" android:translateY="0">
+        <path android:fillColor="#FF000000" android:pathData="M0 80V229.5c0 17 6.7 33.3 18.7 45.3l176 176c25 25 65.5 25 90.5 0L418.7 317.3c25-25 25-65.5 0-90.5l-176-176c-12-12-28.3-18.7-45.3-18.7H48C21.5 32 0 53.5 0 80zm112 32a32 32 0 1 1 0 64 32 32 0 1 1 0-64z" />
+    </group>
+</vector>

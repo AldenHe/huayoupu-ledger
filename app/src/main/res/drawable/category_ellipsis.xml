@@ -1,0 +1,10 @@
+<!-- Font Awesome Free 6.5.2 / ellipsis.svg © 2024 Fonticons, Inc. | CC BY 4.0.
+     Source: https://github.com/FortAwesome/Font-Awesome/blob/c0f460dca7f7688761120415ff3c9cf7f73119be/svgs/solid/ellipsis.svg
+     Adapted as an Android vector with a centered viewport and runtime tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:translateX="32" android:translateY="0">
+        <path android:fillColor="#FF000000" android:pathData="M8 256a56 56 0 1 1 112 0A56 56 0 1 1 8 256zm160 0a56 56 0 1 1 112 0 56 56 0 1 1 -112 0zm216-56a56 56 0 1 1 0 112 56 56 0 1 1 0-112z" />
+    </group>
+</vector>
