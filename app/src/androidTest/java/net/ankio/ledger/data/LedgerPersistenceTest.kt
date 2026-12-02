@@ -217,6 +217,41 @@ class LedgerPersistenceTest {
         expectFailure { decode(json.toString()) }
     }
 
+    @Test fun categoryUpdateChecksIdentityDirectionAndPreservesOtherFields() {
+        val account=store.saveAccount(LedgerAccount(name="合成分类账户",amountCents=10_000))
+        val saved=ingest(capture(),bill())
+        store.setRecordAccount(saved.id,saved.uid,account.uid)
+        store.setRequiresReimbursement(saved.id,saved.uid,true)
+        val original=requireNotNull(store.get(saved.id))
+        val other=ingest(capture(text="合成另一笔交易"),bill(transactionId="SYNTHETIC-B").copy(amountCents=2345,merchant="合成另一商户"))
+        val balance=store.getAccount(account.id)!!.amountCents
+        val custom=CustomCategory("合成支出类别",Direction.EXPENSE)
+        store.addCategory(custom)
+        store.addCategory(CustomCategory("合成收入类别",Direction.INCOME))
+        store.addCategory(CustomCategory("餐饮",Direction.EXPENSE))
+        assertTrue(custom.name in store.categoryNames(Direction.EXPENSE))
+        assertFalse("合成收入类别" in store.categoryNames(Direction.EXPENSE))
+        assertEquals(1,store.categoryNames(Direction.EXPENSE).count {it=="餐饮"})
+        for(category in listOf("工资","合成收入类别","不存在的类别"))
+            assertFalse(store.updateBillCategory(original.id,original.uid,category))
+        assertFalse(store.updateBillCategory(original.id,"stale-uid",custom.name))
+        assertEquals(original,store.get(original.id))
+        assertTrue(store.updateBillCategory(original.id,original.uid,custom.name))
+        val updated=original.copy(bill=original.bill.copy(category=custom.name))
+        assertEquals(updated,store.get(original.id))
+        assertEquals(other,store.get(other.id))
+        assertEquals(balance,store.getAccount(account.id)!!.amountCents)
+        store.deleteCategory(custom)
+        // 删除自定义选项不改历史账单，重复确认原值也不应丢失分类。
+        assertTrue(store.updateBillCategory(original.id,original.uid,custom.name))
+        assertEquals(updated,store.get(original.id))
+        val review=ingest(capture(text="合成待确认"),bill(false,"SYNTHETIC-REVIEW").copy(amountCents=5678))
+        assertEquals(RecordState.REVIEW,review.state)
+        assertFalse(store.updateBillCategory(review.id,review.uid,"交通"))
+        assertTrue(store.softDelete(original.id))
+        assertFalse(store.updateBillCategory(original.id,original.uid,"交通"))
+    }
+
     private fun capture(source: Source = Source.NOTIFICATION, text: String = "合成支付通知",
                         origin: String = "com.tencent.mm", receivedAt: Long = instant) =
         Capture(source, origin, text, receivedAt)
