@@ -13,6 +13,8 @@ import net.ankio.ledger.data.*
 class LedgerApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        net.ankio.ledger.summary.DailySummary.schedule(this)
+        net.ankio.ledger.summary.DailySummary.postIfMissed(this)
         recognitionSession
         getSystemService(android.app.NotificationManager::class.java).apply {
             // Remove the previous version's runtime/result channels during upgrade.
