@@ -75,6 +75,8 @@ android {
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     buildTypes {
         release {
+            // Fork build: sign with debug key so CI arm64 APK is installable.
+            signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
