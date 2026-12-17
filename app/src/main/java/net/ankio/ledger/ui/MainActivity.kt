@@ -14,6 +14,8 @@ import android.view.View
 import android.view.WindowInsetsController
 import android.webkit.*
 import android.widget.FrameLayout
+import android.widget.Button
+import android.view.Gravity
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import androidx.core.text.htmlEncode
@@ -156,6 +158,24 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(outer)
+        // Fork addition: manual trigger for the daily summary notification,
+        // in case the 22:00 alarm is suppressed by OEM background limits.
+        val summaryButton = Button(this).apply {
+            text = "发送今日账单汇总"
+            textSize = 13f
+            setOnClickListener {
+                net.ankio.ledger.summary.DailySummary.postNow(this@MainActivity)
+                Toast.makeText(this@MainActivity, "已发送今日账单汇总通知", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val density = resources.displayMetrics.density
+        outer.addView(summaryButton, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            topMargin = (56 * density).toInt()
+            rightMargin = (12 * density).toInt()
+        })
         window.insetsController?.setSystemBarsAppearance(
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
@@ -262,6 +282,8 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        net.ankio.ledger.summary.DailySummary.schedule(this)
+        net.ankio.ledger.summary.DailySummary.postIfMissed(this)
         // Restore a previously enabled listener after an update/process stop. No new consent.
         captureRestoreResumed=true;restoreEnabledCapture(++captureRestoreEpoch)
         if(ledger.executionLog.active())ledger.executionLog.event("system","permissions","activity_resumed",net.ankio.ledger.data.RecognitionDiagnostics.permissions(ledger))

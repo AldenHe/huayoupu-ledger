@@ -28,7 +28,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 object DailySummary {
-    private const val CHANNEL = "daily_summary"
+    private const val CHANNEL = "daily_summary_v2"
     private const val NOTIFICATION_ID = 4722
     private const val REQUEST_CODE = 4722
     private const val HOUR = 22
@@ -40,11 +40,29 @@ object DailySummary {
     /** Schedule the next 22:00 summary. Safe to call repeatedly. */
     fun schedule(context: Context) {
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
-        // setAndAllowWhileIdle needs no exact-alarm permission; delivery may
-        // slip by a few minutes in Doze, which is fine for a daily summary.
-        alarm.setAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP, nextTriggerMillis(), pendingIntent(context)
-        )
+        val trigger = nextTriggerMillis()
+        val intent = pendingIntent(context)
+        // Exact alarms survive Doze and aggressive OEM background limits
+        // (e.g. ColorOS) far better than inexact ones; fall back when the
+        // exact-alarm permission has not been granted.
+        val exactAllowed = android.os.Build.VERSION.SDK_INT < 31 ||
+            alarm.canScheduleExactAlarms()
+        if (exactAllowed) {
+            runCatching {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+            }.onFailure {
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+            }
+        } else {
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, intent)
+        }
+    }
+
+    /** Manual trigger from the in-app button: post today's summary now. */
+    fun postNow(context: Context) {
+        val appContext = context.applicationContext
+        thread { runCatching { postToday(appContext) } }
+        schedule(appContext)
     }
 
     internal fun nextTriggerMillis(now: Long = System.currentTimeMillis()): Long {
@@ -128,7 +146,7 @@ object DailySummary {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "每日账单汇总", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, "每日账单汇总", NotificationManager.IMPORTANCE_DEFAULT)
                     .apply {
                         description = "每晚汇总当天账单"
                         setSound(null, null); enableVibration(false); setShowBadge(false)
