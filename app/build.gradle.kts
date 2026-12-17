@@ -58,8 +58,8 @@ android {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
-        versionCode = 120
-        versionName = "0.5.114-v6"
+        versionCode = 122
+        versionName = "0.5.114-v8"
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
@@ -75,6 +75,11 @@ android {
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     buildTypes {
         release {
+            // Fork build: sign with the CI debug key. GitHub runner images ship a
+            // shared ~/.android/debug.keystore, so consecutive CI builds have the
+            // same signature and can overwrite-install if versionCode increases.
+            // Do NOT switch to a new keystore without a backup/uninstall migration.
+            signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
