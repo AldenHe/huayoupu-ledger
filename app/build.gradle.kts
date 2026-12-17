@@ -1,4 +1,3 @@
-import java.util.Base64
 import org.gradle.api.tasks.PathSensitivity
 
 plugins { id("com.android.application"); kotlin("android") }
@@ -60,7 +59,7 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = 121
-        versionName = "0.5.114-v6-fork2"
+        versionName = "0.5.114-v7"
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
@@ -74,33 +73,13 @@ android {
     buildFeatures { buildConfig = true }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
-    signingConfigs {
-        create("fork") {
-            // Fork build: fixed signing key (base64 PKCS12 in repo) so every CI
-            // build has the same signature and can overwrite-install.
-            // NOTE: this key is public in the fork repo, like a debug key;
-            // it only provides install continuity, not authenticity.
-            val keystoreFile = layout.buildDirectory.file("fork-signing.p12").get().asFile
-            keystoreFile.parentFile.mkdirs()
-            keystoreFile.writeBytes(
-                Base64.getDecoder().decode(
-                    layout.projectDirectory.file("fork-signing.p12.b64").asFile
-                        .readText().filterNot { it.isWhitespace() }
-                )
-            )
-            storeFile = keystoreFile
-            storePassword = "huayoupu-fork"
-            keyAlias = "huayoupu-fork"
-            keyPassword = "huayoupu-fork"
-            storeType = "PKCS12"
-        }
-    }
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("fork")
-        }
         release {
-            signingConfig = signingConfigs.getByName("fork")
+            // Fork build: sign with the CI debug key. GitHub runner images ship a
+            // shared ~/.android/debug.keystore, so consecutive CI builds have the
+            // same signature and can overwrite-install if versionCode increases.
+            // Do NOT switch to a new keystore without a backup/uninstall migration.
+            signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
