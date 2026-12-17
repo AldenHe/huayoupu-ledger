@@ -1,3 +1,4 @@
+import java.util.Base64
 import org.gradle.api.tasks.PathSensitivity
 
 plugins { id("com.android.application"); kotlin("android") }
@@ -58,8 +59,8 @@ android {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
-        versionCode = 120
-        versionName = "0.5.114-v6"
+        versionCode = 121
+        versionName = "0.5.114-v6-fork2"
         buildConfigField("String", "LOCAL_OCR_ENGINE", "\"paddle-v6-tiny\"")
         buildConfigField("String", "LOCAL_OCR_LABEL", "\"PaddleOCR V6 Tiny\"")
         testInstrumentationRunner = providers.gradleProperty("ledgerTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
@@ -73,10 +74,33 @@ android {
     buildFeatures { buildConfig = true }
     // Every variant consumes one generated copy: no duplicate asset overlays and no source rewriting.
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    signingConfigs {
+        create("fork") {
+            // Fork build: fixed signing key (base64 PKCS12 in repo) so every CI
+            // build has the same signature and can overwrite-install.
+            // NOTE: this key is public in the fork repo, like a debug key;
+            // it only provides install continuity, not authenticity.
+            val keystoreFile = layout.buildDirectory.file("fork-signing.p12").get().asFile
+            keystoreFile.parentFile.mkdirs()
+            keystoreFile.writeBytes(
+                Base64.getDecoder().decode(
+                    layout.projectDirectory.file("fork-signing.p12.b64").asFile
+                        .readText().filterNot { it.isWhitespace() }
+                )
+            )
+            storeFile = keystoreFile
+            storePassword = "huayoupu-fork"
+            keyAlias = "huayoupu-fork"
+            keyPassword = "huayoupu-fork"
+            storeType = "PKCS12"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fork")
+        }
         release {
-            // Fork build: sign with debug key so CI arm64 APK is installable.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("fork")
             isDebuggable = false
             isJniDebuggable = false
             isMinifyEnabled = true
