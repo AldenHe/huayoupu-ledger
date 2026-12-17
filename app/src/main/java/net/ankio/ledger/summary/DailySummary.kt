@@ -1,7 +1,7 @@
 package net.ankio.ledger.summary
 
 // Modification for Vu's fork (GPL-3.0-only, same license as upstream
-// AldenHe/huayoupu-ledger): post one ongoing notification at ~22:00 every
+// AldenHe/huayoupu-ledger): post one notification at ~22:00 every
 // day summarizing today's posted bills, so an assistant with notification
 // access can read the day's spending from the notification shade.
 // No network access is added; everything stays on-device.
@@ -28,7 +28,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 object DailySummary {
-    private const val CHANNEL = "daily_summary_v2"
+    private const val CHANNEL = "daily_summary_v3"
     private const val NOTIFICATION_ID = 4722
     private const val REQUEST_CODE = 4722
     private const val HOUR = 22
@@ -150,6 +150,7 @@ object DailySummary {
                     .apply {
                         description = "每晚汇总当天账单"
                         setSound(null, null); enableVibration(false); setShowBadge(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
             )
         }
@@ -160,7 +161,7 @@ object DailySummary {
             .setSmallIcon(R.drawable.huayoupu_notification_small)
             .setColor(context.getColor(R.color.huayoupu_coral))
             .setContentTitle("花有谱今日账单 $date")
-            .setContentText(headline)
+            .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(
                 PendingIntent.getActivity(
@@ -168,14 +169,20 @@ object DailySummary {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
-            // Ongoing: cannot be swiped away accidentally, stays readable
-            // in the shade until tomorrow's summary replaces it.
-            .setOngoing(true)
+            // NOT ongoing / NOT local-only / NOT status-category: Vu's
+            // assistant reads the shade via a notification listener, and
+            // ongoing status notifications (e.g. VPN) never showed up in
+            // its feed even though they were visible on the phone (v7).
+            // A plain dismissible reminder notification matches the
+            // notifications that do get through. autoCancel stays false
+            // so tapping it does not remove it before it is read.
+            .setOngoing(false)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setLocalOnly(true)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setLocalOnly(false)
+            .setShowWhen(true)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
     }
